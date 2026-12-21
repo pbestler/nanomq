@@ -953,13 +953,11 @@ set_sqlite_config(cJSON *json, const char *conf_path, conf_sqlite *sqlite,
 }
 
 // A copy of the password `username` has now, NULL if there is none.
+// The caller holds auth->mtx.
 static char *
 current_auth_password(conf_auth *auth, const char *username)
 {
 	char *password = NULL;
-	if (auth->mtx != NULL) {
-		nng_mtx_lock(auth->mtx);
-	}
 	size_t count = auth->count;
 	if (count > cvector_size(auth->usernames)) {
 		count = cvector_size(auth->usernames);
@@ -974,10 +972,22 @@ current_auth_password(conf_auth *auth, const char *username)
 			break;
 		}
 	}
-	if (auth->mtx != NULL) {
-		nng_mtx_unlock(auth->mtx);
-	}
 	return password;
+}
+
+// Exchange the lists of two configurations. The caller holds cur_conf->mtx.
+static void
+swap_auth_config(conf_auth *cur_conf, conf_auth *new_conf)
+{
+	size_t count = cur_conf->count;
+	char **usernames = cur_conf->usernames;
+	char **passwords = cur_conf->passwords;
+	cur_conf->count = new_conf->count;
+	cur_conf->usernames = new_conf->usernames;
+	cur_conf->passwords = new_conf->passwords;
+	new_conf->count = count;
+	new_conf->usernames = usernames;
+	new_conf->passwords = passwords;
 }
 
 // Reserve cvector storage explicitly: cvector_grow asserts on allocation failure.
@@ -1033,17 +1043,12 @@ set_auth_config(cJSON *json, const char *conf_path, conf_auth *auth)
 			log_warn("Invalid username/password pair in HTTP Data");
 			goto out;
 		}
-		// The configuration response redacts passwords: an entry
-		// without one keeps the password of the current user.
-		char *new_password = password != NULL
-		    ? nng_strdup(password)
-		    : current_auth_password(auth, username);
-		if (new_password == NULL) {
-			log_warn("Invalid username/password pair in HTTP Data");
-			goto out;
-		}
+		// An entry without a password is completed below.
+		char *new_password =
+		    password != NULL ? nng_strdup(password) : NULL;
 		char *new_username = nng_strdup(username);
-		if (new_username == NULL || new_password == NULL) {
+		if (new_username == NULL ||
+		    (password != NULL && new_password == NULL)) {
 			nng_strfree(new_username);
 			nng_strfree(new_password);
 			goto out;
@@ -1052,8 +1057,28 @@ set_auth_config(cJSON *json, const char *conf_path, conf_auth *auth)
 		cvector_push_back(new_auth->passwords, new_password);
 		new_auth->count++;
 	}
-	reload_auth_config(auth, new_auth);
+	// The configuration response redacts passwords: an entry without one
+	// keeps the password of the current user. The lookup and the exchange
+	// share one critical section, so that a concurrent update is not undone.
+	if (auth->mtx != NULL) {
+		nng_mtx_lock(auth->mtx);
+	}
 	rv = 0;
+	for (size_t i = 0; i < new_auth->count; i++) {
+		if (new_auth->passwords[i] == NULL &&
+		    (new_auth->passwords[i] = current_auth_password(
+		         auth, new_auth->usernames[i])) == NULL) {
+			log_warn("Invalid username/password pair in HTTP Data");
+			rv = -1;
+			break;
+		}
+	}
+	if (rv == 0) {
+		swap_auth_config(auth, new_auth);
+	}
+	if (auth->mtx != NULL) {
+		nng_mtx_unlock(auth->mtx);
+	}
 out:
 	for (size_t i = 0; i < cvector_size(new_auth->usernames); i++) {
 		free(new_auth->usernames[i]);
@@ -1322,15 +1347,7 @@ reload_auth_config(conf_auth *cur_conf, conf_auth *new_conf)
 	}
 	// Applying a complete list must not allocate after discarding live credentials.
 	nng_mtx_lock(cur_conf->mtx);
-	size_t count = cur_conf->count;
-	char **usernames = cur_conf->usernames;
-	char **passwords = cur_conf->passwords;
-	cur_conf->count = new_conf->count;
-	cur_conf->usernames = new_conf->usernames;
-	cur_conf->passwords = new_conf->passwords;
-	new_conf->count = count;
-	new_conf->usernames = usernames;
-	new_conf->passwords = passwords;
+	swap_auth_config(cur_conf, new_conf);
 	nng_mtx_unlock(cur_conf->mtx);
 }
 

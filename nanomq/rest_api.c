@@ -4617,6 +4617,10 @@ put_mqtt_bridge(http_msg *msg, const char *name)
 		cJSON_Delete(res_obj);
 		cJSON_Delete(req);
 		return res;
+	} else if (rv == NNG_EINVAL) {
+		cJSON_Delete(req);
+		return error_response(msg, NNG_HTTP_STATUS_BAD_REQUEST,
+		    REQ_PARAMS_JSON_FORMAT_ILLEGAL);
 	} else if (rv != 0) {
 		cJSON_Delete(req);
 		return error_response(

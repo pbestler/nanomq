@@ -147,7 +147,7 @@ test_secret_updates(void)
 	cvector_push_back(auth.passwords, nng_strdup("user-password"));
 	auth.count = 1;
 	json = get_auth_config(&auth);
-	set_auth_config(json, NULL, &auth);
+	assert(set_auth_config(json, NULL, &auth) == 0);
 	assert(auth.count == 1 && strcmp(auth.passwords[0], "user-password") == 0);
 	cJSON_Delete(json);
 	nng_strfree(auth.usernames[0]);
