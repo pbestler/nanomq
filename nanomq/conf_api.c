@@ -803,7 +803,11 @@ set_http_config(cJSON *json, const char *conf_path, conf_http_server *http)
 	if (jso_users != NULL) {
 		// The configuration response redacts passwords: an entry without
 		// one keeps the password of the running user with that name.
-		cJSON *ele;
+		// The lookup and the replacement of the list share one critical
+		// section, so that a concurrent update is not undone.
+		cJSON *          ele;
+		conf_http_user **users       = NULL;
+		size_t           users_count = 0;
 		rv = 0;
 		if (http->cred_mtx != NULL) {
 			nng_mtx_lock(http->cred_mtx);
@@ -823,6 +827,16 @@ set_http_config(cJSON *json, const char *conf_path, conf_http_server *http)
 				}
 			}
 		}
+		if (rv == 0) {
+			conf_http_user **new_users =
+			    conf_http_users_parse(jso_users, &users_count);
+			size_t new_count    = users_count;
+			users               = http->users;
+			users_count         = http->users_count;
+			http->users         = new_users;
+			http->users_count   = new_count;
+			http->users_present = true;
+		}
 		if (http->cred_mtx != NULL) {
 			nng_mtx_unlock(http->cred_mtx);
 		}
@@ -831,6 +845,8 @@ set_http_config(cJSON *json, const char *conf_path, conf_http_server *http)
 			          "credentials unchanged");
 			return REQ_PARAMS_JSON_FORMAT_ILLEGAL;
 		}
+		// Without a server this only releases the replaced list.
+		conf_http_server_set_users(NULL, users, users_count);
 	}
 
 	getBoolValue(json, item, "enable", http_enable, rv);
@@ -843,13 +859,6 @@ set_http_config(cJSON *json, const char *conf_path, conf_http_server *http)
 	if (rv == 0) {
 		// conf_update_u16(conf_path, "http_server.port", http_port);
 		update_var(http->port, http_port);
-	}
-
-	if (jso_users != NULL) {
-		size_t           users_count = 0;
-		conf_http_user **users =
-		    conf_http_users_parse(jso_users, &users_count);
-		conf_http_server_set_users(http, users, users_count);
 	}
 
 	getStringValue(json, item, "username", http_username, rv);

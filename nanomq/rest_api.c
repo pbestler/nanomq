@@ -4510,14 +4510,12 @@ put_mqtt_bridge(http_msg *msg, const char *name)
 			break;
 		}
 #endif
-		nng_atomic_set_bool(reload_arg->reloading, true);
 		nng_mtx_lock(node->mtx);
 		if ((rv = preserve_bridge_secrets(node_obj, node)) != 0) {
-			if (reload_arg != NULL)
-				nng_atomic_set_bool(reload_arg->reloading, false);
 			nng_mtx_unlock(node->mtx);
 			break;
 		}
+		nng_atomic_set_bool(reload_arg->reloading, true);
 		node->enable = false;
 		if (node->dialer != NULL) {
 			nng_dialer *old_dialer = node->dialer;
