@@ -512,6 +512,29 @@ test_bridge_secret_updates(conf *config)
 }
 
 static bool
+test_admin_listener(conf *config)
+{
+	char addr[128];
+	nng_url *url;
+	nng_http_server *server;
+	nng_sockaddr bound;
+	snprintf(addr, sizeof(addr), "http://%s:%u/api/v4",
+	    config->http_server.ip_addr, config->http_server.port);
+	if (nng_url_parse(&url, addr) != 0) {
+		return false;
+	}
+	int rv = nng_http_server_hold(&server, url);
+	nng_url_free(url);
+	if (rv != 0) {
+		return false;
+	}
+	rv = nng_http_server_get_addr(server, &bound);
+	nng_http_server_release(server);
+	return rv == 0 && bound.s_family == NNG_AF_INET &&
+	    bound.s_in.sa_addr == htonl(INADDR_LOOPBACK);
+}
+
+static bool
 test_put_bridges_replaces_client(conf *config)
 {
     conf_bridge_node *node = config->bridge.nodes[0];
@@ -1159,6 +1182,7 @@ main()
     assert(conf != NULL);
     nng_thread_create(&nmq, (void *) broker_start_with_conf, (void *) conf);
     assert(wait_for_http_server_ready(2000));
+	assert(test_admin_listener(conf));
 	if (has_mosquitto_sub) {
 		pid_sub = popen_with_cmd(&outfp, cmd1, cmd);
 		pid_sub2 = popen_with_cmd(&outfp2, cmd2, cmd);

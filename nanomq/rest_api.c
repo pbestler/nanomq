@@ -975,9 +975,15 @@ process_request(http_msg *msg, conf_http_server *hconfig, nng_socket *sock)
 			status = NNG_HTTP_STATUS_UNAUTHORIZED;
 			goto exit;
 		}
+		break;
+
+	case NONE_AUTH:
+		break;
 
 	default:
-		break;
+		status = NNG_HTTP_STATUS_UNAUTHORIZED;
+		code = REQ_PARAM_ERROR;
+		goto exit;
 	}
 	if (msg->uri == NULL)	//Probably due to HTTP resend
 		goto exit;

@@ -7,6 +7,59 @@
 #include <assert.h>
 
 static void
+test_listener_config(void)
+{
+	conf_http_server http;
+	conf_http_server_init(&http, 8081);
+	assert(set_http_server_conf(&http) == NNG_EINVAL);
+	http.username = nng_strdup("test");
+	assert(set_http_server_conf(&http) == NNG_EINVAL);
+	http.password = nng_strdup("");
+	assert(set_http_server_conf(&http) == NNG_EINVAL);
+	nng_strfree(http.password);
+	http.password = nng_strdup("test-secret");
+	assert(set_http_server_conf(&http) == 0);
+	assert(strcmp(http.ip_addr, "127.0.0.1") == 0);
+	nng_strfree(http.ip_addr);
+	http.ip_addr = nng_strdup("127.0.0.2");
+	assert(set_http_server_conf(&http) == 0);
+	assert(strcmp(http.ip_addr, "127.0.0.2") == 0);
+	// Authentication can only be switched off explicitly.
+	http.auth_type = NONE_AUTH;
+	assert(set_http_server_conf(&http) == 0);
+	http.auth_type = BASIC;
+	nng_strfree(http.ip_addr);
+	http.ip_addr = nng_strdup("");
+	assert(set_http_server_conf(&http) == NNG_EINVAL);
+	http.auth_type = JWT;
+#ifdef SUPP_JWT
+	assert(set_http_server_conf(&http) == NNG_EINVAL);
+#else
+	assert(set_http_server_conf(&http) == NNG_ENOTSUP);
+#endif
+	http.auth_type = (auth_type_t) 99;
+	assert(set_http_server_conf(&http) == NNG_EINVAL);
+	conf_http_server_destroy(&http);
+
+	// A `users` entry alone is enough; an empty `users` list is not.
+	conf_http_server_init(&http, 8081);
+	http.auth_type = BASIC;
+	cJSON *list = cJSON_Parse("[]");
+	size_t count = 0;
+	conf_http_user **users;
+	users = conf_http_users_parse(list, &count);
+	conf_http_server_set_users(&http, users, count);
+	assert(set_http_server_conf(&http) == NNG_EINVAL);
+	cJSON_Delete(list);
+	list = cJSON_Parse("[{\"username\":\"ops\",\"password\":\"ops-secret\"}]");
+	users = conf_http_users_parse(list, &count);
+	conf_http_server_set_users(&http, users, count);
+	assert(set_http_server_conf(&http) == 0);
+	cJSON_Delete(list);
+	conf_http_server_destroy(&http);
+}
+
+static void
 test_config_responses(void)
 {
 	conf config = { 0 };
@@ -20,7 +73,7 @@ test_config_responses(void)
 	config.http_server.username = nng_strdup("test");
 	config.http_server.password = nng_strdup("test-secret");
 	config.http_server.auth_type = BASIC;
-	set_http_server_conf(&config.http_server);
+	assert(set_http_server_conf(&config.http_server) == 0);
 	config.tls.key = "private-key-secret";
 	config.tls.key_password = "key-password-secret";
 	config.auths.count = 1;
@@ -56,6 +109,10 @@ test_config_responses(void)
 
 	http_msg req = { 0 }, res;
 	put_http_msg(&req, NULL, "GET", paths[0], NULL, NULL, 0);
+	res = process_request(&req, &config.http_server, NULL);
+	assert(res.status == 401);
+	destory_http_msg(&res);
+	config.http_server.auth_type = (auth_type_t) 99;
 	res = process_request(&req, &config.http_server, NULL);
 	assert(res.status == 401);
 	destory_http_msg(&res);
@@ -185,6 +242,7 @@ test_secret_updates(void)
 int
 main(void)
 {
+	test_listener_config();
 	test_config_responses();
 	test_secret_updates();
 	nng_fini();
